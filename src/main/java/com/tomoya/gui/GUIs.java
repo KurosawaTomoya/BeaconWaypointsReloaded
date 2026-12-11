@@ -73,6 +73,8 @@ public class GUIs {
         //public waypoints button
         InventoryGUIButton publicWaypointsButton = new InventoryGUIButton(gui, languageManager.getString("public-waypoints"), null, Material.FILLED_MAP);
         publicWaypointsButton.setOnClick(f -> {
+            if (!WaypointHelper.validateWaypointOnUse(waypoint, player))
+                return;
             int beaconStatus = waypoint.getBeaconStatus();
             if (beaconStatus != 0)
                 publicWaypointsMenu(player, waypoint, gui);
@@ -92,6 +94,8 @@ public class GUIs {
         if (canUsePrivateWaypoints) {
             InventoryGUIButton privateWaypointsButton = new InventoryGUIButton(gui, languageManager.getString("private-waypoints"), null, Material.TRIPWIRE_HOOK);
             privateWaypointsButton.setOnClick(f -> {
+                if (!WaypointHelper.validateWaypointOnUse(waypoint, player))
+                    return;
                 int beaconStatus = waypoint.getBeaconStatus();
                 if (beaconStatus != 0)
                     privateWaypointsMenu(player, waypoint, gui);
@@ -139,9 +143,15 @@ public class GUIs {
                 InventoryGUIButton waypointButton = new InventoryGUIButton(gui.getGUI(), waypointName, WaypointHelper.getWaypointDescription(waypoint, publicWaypoint, player), publicWaypoint.getIcon());
                 waypointButton.setOnClick(e -> {
                     player.closeInventory();
+                    if (!WaypointHelper.validateWaypointOnUse(waypoint, player))
+                        return;
+                    if (!player.getWorld().equals(waypoint.getCoord().getLocation().getWorld()))
+                        return;
                     if (player.getLocation().distance(waypoint.getCoord().getLocation()) <= 5.5) {
                         if (waypointManager.getPublicWaypoint(coord) == null)
                             player.sendMessage(ChatColor.RED + languageManager.getString("waypoint-does-not-exist"));
+                        else if (!WaypointHelper.prepareDestinationOnUse(publicWaypoint, player))
+                            return;
                         else if (publicWaypoint.getBeaconStatus() == 0)
                             player.sendMessage(ChatColor.RED + languageManager.getString("beacon-obstructed"));
                         else {
@@ -203,6 +213,10 @@ public class GUIs {
                 InventoryGUIButton waypointButton = new InventoryGUIButton(gui.getGUI(), privateWaypoint.getName() + (player.getUniqueId().equals(privateWaypoint.getOwnerUUID()) ? "" : ChatColor.GREEN + " (" + languageManager.getString("shared-by") + " " + waypointManager.getPlayerUsername(privateWaypoint.getOwnerUUID()) + ")"), WaypointHelper.getWaypointDescription(waypoint, privateWaypoint, player), privateWaypoint.getIcon());
                 waypointButton.setOnClick(e -> {
                     player.closeInventory();
+                    if (!WaypointHelper.validateWaypointOnUse(waypoint, player))
+                        return;
+                    if (!player.getWorld().equals(waypoint.getCoord().getLocation().getWorld()))
+                        return;
                     if (player.getLocation().distance(waypoint.getCoord().getLocation()) <= 5.5) {
                         boolean waypointExists = waypointManager.getPrivateWaypoint(player.getUniqueId(), coord) != null;
                         if (!waypointExists) {
@@ -217,6 +231,8 @@ public class GUIs {
                             player.sendMessage(ChatColor.RED + languageManager.getString("no-access-to-private-waypoint") + " " + ChatColor.BOLD + privateWaypoint.getName());
                         else if (!waypointExists)
                             player.sendMessage(ChatColor.RED + languageManager.getString("waypoint-does-not-exist"));
+                        else if (!WaypointHelper.prepareDestinationOnUse(privateWaypoint, player))
+                            return;
                         else if (privateWaypoint.getBeaconStatus() == 0)
                             player.sendMessage(ChatColor.RED + languageManager.getString("beacon-obstructed"));
                         else {

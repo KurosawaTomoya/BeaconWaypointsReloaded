@@ -5,6 +5,8 @@ import com.tomoya.BeaconWaypointsReloaded;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 
 import java.util.*;
@@ -72,7 +74,14 @@ public class WaypointManager {
      * @param waypoint
      */
     public void addPrivateWaypoint(UUID uuid, String username, Waypoint waypoint) {
-        waypointPlayers.get(uuid).addWaypoint(waypoint);
+        Objects.requireNonNull(uuid, "uuid");
+        Objects.requireNonNull(waypoint, "waypoint");
+        Objects.requireNonNull(waypoint.getCoord(), "waypoint.coord");
+        WaypointPlayer owner = waypointPlayers.computeIfAbsent(uuid, key -> new WaypointPlayer(key, username));
+        // The player map is authoritative for ownership, including loaded legacy data.
+        removePrivateWaypoint(uuid, waypoint.getCoord());
+        waypoint.setOwnerUUID(uuid);
+        owner.addWaypoint(waypoint);
         privateWaypointsByCoord.computeIfAbsent(waypoint.getCoord(), k -> new ArrayList<>()).add(waypoint);
     }
 
@@ -320,8 +329,7 @@ public class WaypointManager {
     /**
      * Cheap existence check using HashMap.containsKey (no list allocation) to see
      * if any waypoint (public, pinned, private or inactive) exists at the given
-     * coordinate. Used by WorldListener to avoid the more expensive
-     * removeWaypointsAtCoord lookup when there is nothing to remove.
+     * coordinate, without accessing world state or loading chunks.
      * @param coord
      * @return true if at least one waypoint exists at coord
      */
@@ -338,8 +346,7 @@ public class WaypointManager {
      * @return waypointPlayer
      */
     public WaypointPlayer addPlayer(UUID uuid, String username) {
-        waypointPlayers.put(uuid, new WaypointPlayer(uuid, username));
-        return waypointPlayers.get(uuid);
+        return waypointPlayers.computeIfAbsent(uuid, key -> new WaypointPlayer(key, username));
     }
 
     /**
@@ -372,16 +379,19 @@ public class WaypointManager {
      * @param waypointCoord
      */
     public void removeWaypointsAtCoord(WaypointCoord waypointCoord) {
-        LanguageManager languageManager = BeaconWaypointsReloaded.getLanguageManager();
-
         //remove public waypoint
-        Waypoint publicWaypoint = getPublicWaypoint(waypointCoord);
+        Waypoint publicWaypoint = publicWaypoints.remove(waypointCoord);
         if (publicWaypoint != null) {
-            removePublicWaypoint(waypointCoord);
-            Player messagePlayer = Bukkit.getPlayer(publicWaypoint.getOwnerUUID());
+            Player messagePlayer = publicWaypoint.getOwnerUUID() == null ? null : Bukkit.getPlayer(publicWaypoint.getOwnerUUID());
             if (messagePlayer != null) {
                 waypointRemoveNotify(publicWaypoint, messagePlayer, true);
             }
+        }
+        Waypoint pinnedWaypoint = pinnedWaypoints.remove(waypointCoord);
+        if (pinnedWaypoint != null && pinnedWaypoint != publicWaypoint) {
+            Player messagePlayer = pinnedWaypoint.getOwnerUUID() == null ? null : Bukkit.getPlayer(pinnedWaypoint.getOwnerUUID());
+            if (messagePlayer != null)
+                waypointRemoveNotify(pinnedWaypoint, messagePlayer, true);
         }
 
         //remove private waypoints
@@ -410,5 +420,24 @@ public class WaypointManager {
     public void waypointRemoveNotify(Waypoint waypoint, Player player, boolean publicMenu) {
         LanguageManager languageManager = BeaconWaypointsReloaded.getLanguageManager();
         player.sendMessage(ChatColor.RED + (publicMenu ? languageManager.getString("removed-public-waypoint") : languageManager.getString("removed-private-waypoint")) + " " + ChatColor.BOLD + waypoint.getName());
+    }
+
+    public enum BeaconAvailability {
+        VALID, MISSING, UNAVAILABLE
+    }
+
+    /**
+     * Validate only on use, on the server thread. An unloaded world/chunk is not
+     * evidence of removal. Never load a chunk merely to clean up waypoint data.
+     */
+    public BeaconAvailability validateBeaconOnUse(WaypointCoord coord) {
+        World world = Bukkit.getWorld(coord.getWorldName());
+        if (world == null || coord.getY() < world.getMinHeight() || coord.getY() >= world.getMaxHeight()
+                || !world.isChunkLoaded(coord.getX() >> 4, coord.getZ() >> 4))
+            return BeaconAvailability.UNAVAILABLE;
+        if (world.getBlockAt(coord.getX(), coord.getY(), coord.getZ()).getType() == Material.BEACON)
+            return BeaconAvailability.VALID;
+        removeWaypointsAtCoord(coord);
+        return BeaconAvailability.MISSING;
     }
 }

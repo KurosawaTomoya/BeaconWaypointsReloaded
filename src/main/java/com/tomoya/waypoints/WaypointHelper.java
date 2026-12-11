@@ -27,12 +27,41 @@ import java.util.Objects;
 
 public class WaypointHelper {
     /**
+     * Only for a selected teleport destination, never for listing/cleanup. The old
+     * getBeaconStatus block read loaded this chunk implicitly; retain that on-use
+     * behavior, but verify readiness before the manager may remove any records.
+     */
+    public static boolean prepareDestinationOnUse(Waypoint waypoint, Player player) {
+        WaypointCoord coord = waypoint.getCoord();
+        World world = Bukkit.getWorld(coord.getWorldName());
+        if (world != null && coord.getY() >= world.getMinHeight() && coord.getY() < world.getMaxHeight()
+                && !world.isChunkLoaded(coord.getX() >> 4, coord.getZ() >> 4))
+            world.getChunkAt(coord.getX() >> 4, coord.getZ() >> 4);
+        return validateWaypointOnUse(waypoint, player);
+    }
+
+    /** Called only from synchronous GUI callbacks / Bukkit teleport tasks. */
+    public static boolean validateWaypointOnUse(Waypoint waypoint, Player player) {
+        WaypointManager.BeaconAvailability availability = BeaconWaypointsReloaded.getWaypointManager()
+                .validateBeaconOnUse(waypoint.getCoord());
+        if (availability == WaypointManager.BeaconAvailability.VALID)
+            return true;
+        String key = availability == WaypointManager.BeaconAvailability.MISSING
+                ? "waypoint-does-not-exist" : "beacon-unavailable";
+        player.sendMessage(ChatColor.RED + BeaconWaypointsReloaded.getLanguageManager().getString(key));
+        player.closeInventory();
+        return false;
+    }
+
+    /**
      * @param startWaypoint
      * @param destinationWaypoint
      * @param player
      * @param groupTeleporting
      */
     public static void teleport(Waypoint startWaypoint, Waypoint destinationWaypoint, Player player, boolean groupTeleporting) {
+        if (!prepareDestinationOnUse(destinationWaypoint, player) || !validateWaypointOnUse(startWaypoint, player))
+            return;
         BeaconWaypointsReloaded plugin = BeaconWaypointsReloaded.getPlugin();
         FileConfiguration config = BeaconWaypointsReloaded.getPlugin().getConfig();
 
@@ -44,6 +73,11 @@ public class WaypointHelper {
 
         int startBeaconStatus = startWaypoint.getBeaconStatus();
         int destinationBeaconStatus = destinationWaypoint.getBeaconStatus();
+        if (startBeaconStatus == 0 || destinationBeaconStatus == 0) {
+            player.sendMessage(ChatColor.RED + BeaconWaypointsReloaded.getLanguageManager().getString("beacon-obstructed"));
+            player.closeInventory();
+            return;
+        }
 
         WaypointCoord startCoord = startWaypoint.getCoord();
         Location startLoc = startCoord.getLocation();
@@ -67,6 +101,9 @@ public class WaypointHelper {
         new BukkitRunnable() {
             @Override
             public void run() {
+                // The beacon may have disappeared or its chunk unloaded during warmup.
+                if (!prepareDestinationOnUse(destinationWaypoint, player) || !validateWaypointOnUse(startWaypoint, player))
+                    return;
                 if (!disableAnimations) {
                     //spawn launch particles and play launch sound
                     Objects.requireNonNull(startLoc.getWorld()).spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, startLoc, 50);
@@ -87,9 +124,11 @@ public class WaypointHelper {
 
                         //if launch is disabled
                         if (!launchPlayer) {
+                            if (!validateWaypointOnUse(destinationWaypoint, (Player) entity))
+                                return;
                             tpLoc.setDirection(entity.getLocation().getDirection());
-                            pay(player, startWaypoint, destinationWaypoint);
-                            entity.teleport(tpLoc, PlayerTeleportEvent.TeleportCause.PLUGIN);
+                            if (pay(player, startWaypoint, destinationWaypoint))
+                                entity.teleport(tpLoc, PlayerTeleportEvent.TeleportCause.PLUGIN);
                         } else {
                             waypointPlayer.setTeleporting(true);
 
@@ -112,6 +151,15 @@ public class WaypointHelper {
 
                                 @Override
                                 public void run() {
+                                    // This task belongs to an active teleport, not a background scan.
+                                    if (!validateWaypointOnUse(destinationWaypoint, (Player) entity)
+                                            || !validateWaypointOnUse(startWaypoint, (Player) entity)) {
+                                        ((LivingEntity) entity).removePotionEffect(PotionEffectType.LEVITATION);
+                                        finalWaypointPlayer.setTeleporting(false);
+                                        entity.setVelocity(new Vector(0, -2, 0));
+                                        this.cancel();
+                                        return;
+                                    }
                                     //give entities resistance and levitation
                                     ((LivingEntity) entity).addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 600, 255, false, false));
                                     ((LivingEntity) entity).addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 600, 127, false, false));
@@ -135,6 +183,13 @@ public class WaypointHelper {
                                     } else {
                                         this.cancel();
 
+                                        // Potion/event callbacks earlier in this tick may have changed the target.
+                                        if (!validateWaypointOnUse(destinationWaypoint, (Player) entity)) {
+                                            finalWaypointPlayer.setTeleporting(false);
+                                            ((LivingEntity) entity).removePotionEffect(PotionEffectType.LEVITATION);
+                                            entity.setVelocity(new Vector(0, -2, 0));
+                                            return;
+                                        }
                                         //player pays fee
                                         if (pay(player, startWaypoint, destinationWaypoint)) {
                                             //teleport player to new beam
@@ -149,6 +204,11 @@ public class WaypointHelper {
 
                                                 @Override
                                                 public void run() {
+                                                    if (!validateWaypointOnUse(destinationWaypoint, (Player) entity)) {
+                                                        finalWaypointPlayer.setTeleporting(false);
+                                                        this.cancel();
+                                                        return;
+                                                    }
                                                     if (entity.getLocation().getY() > destinationWaypoint.getCoord().getY() + 1) {
                                                         Location destinationBeamLoc = new Location(destinationCoord.getLocation().getWorld(), tpLoc.getX(), entity.getLocation().getY(), tpLoc.getZ());
                                                         if (entity.getLocation().distance(destinationBeamLoc) > 0.125) {
@@ -172,6 +232,7 @@ public class WaypointHelper {
                                             }.runTaskTimer(plugin, 0, 5);
                                         }
                                         else {
+                                            finalWaypointPlayer.setTeleporting(false);
                                             entity.setVelocity(new Vector(0, -2, 0));
                                             ((LivingEntity) entity).removePotionEffect(PotionEffectType.LEVITATION);
                                         }

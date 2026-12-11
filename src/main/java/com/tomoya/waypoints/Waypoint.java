@@ -256,6 +256,12 @@ public class Waypoint implements Cloneable {
         int isActive = 1;
 
         Location beaconLoc = this.coord.getLocation();
+        // Unavailable is not absent. Callers validate on use before deciding to remove data.
+        if (beaconLoc.getWorld() == null
+                || beaconLoc.getBlockY() < beaconLoc.getWorld().getMinHeight()
+                || beaconLoc.getBlockY() >= beaconLoc.getWorld().getMaxHeight()
+                || !beaconLoc.getWorld().isChunkLoaded(beaconLoc.getBlockX() >> 4, beaconLoc.getBlockZ() >> 4))
+            return 0;
 
         //check if beacon is there
         if (beaconLoc.getWorld().getBlockAt(beaconLoc).getType() != Material.BEACON)

@@ -2,6 +2,7 @@ already-exists-at-location: A waypoint already exists at that location
 already-shared: already has access to
 back: Back
 beacon-obstructed: You are not able to teleport. One of the beacons is constructed incorrectly, or something is obstructing the beam.
+beacon-unavailable: The waypoint world or chunk is not loaded. Please try again when it is available. The waypoint has not been removed.
 blocks: blocks
 cancel: Cancel
 cannot-check-for-update: Unable to check for updates

@@ -226,7 +226,7 @@ public class BWCommandExecutor implements CommandExecutor {
                 else {
                     WaypointPlayer waypointPlayer = waypointManager.getPlayer(player.getUniqueId());
                     if (waypointPlayer != null)
-                        waypointPlayer.addWaypoint(newWaypoint);
+                        waypointManager.addPrivateWaypoint(player.getUniqueId(), player.getName(), newWaypoint);
                 }
                 player.sendMessage(ChatColor.GREEN
                         + (privateWaypoint ? languageManager.getString("created-private-waypoint")

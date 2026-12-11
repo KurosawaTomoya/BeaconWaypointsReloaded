@@ -299,6 +299,8 @@ public class ConfigUpdater {
             configStr += "\nback: Back";
         if (!configStr.contains("beacon-obstructed:"))
             configStr += "\nbeacon-obstructed: The destination beacon is not able to be traveled to. It either is not constructed correctly, or something is obstructing the beam.";
+        if (!configStr.contains("beacon-unavailable:"))
+            configStr += "\nbeacon-unavailable: The waypoint world or chunk is not loaded. Please try again when it is available. The waypoint has not been removed.";
         if (!configStr.contains("blocks:"))
             configStr += "\nblocks: blocks";
         if (!configStr.contains("cancel:"))

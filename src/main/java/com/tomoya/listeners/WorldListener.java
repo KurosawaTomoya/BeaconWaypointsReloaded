@@ -14,7 +14,6 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
-import org.bukkit.event.block.BlockPhysicsEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
@@ -63,7 +62,7 @@ public class WorldListener implements Listener {
     }
 
     // delete waypoint when beacon is broken
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent e) {
         if (e.getBlock().getType() == Material.BEACON) {
             WaypointManager waypointManager = BeaconWaypointsReloaded.getWaypointManager();
@@ -94,31 +93,21 @@ public class WorldListener implements Listener {
                     e.getPlayer().sendMessage(ChatColor.RED + languageManager.getString("no-break-permission"));
                     e.setCancelled(true);
                 }
-            } else {
-                // wait for one tick to see if plugins like WorldGuard restored the block
+            }
+            if (!e.isCancelled()) {
+                // Check the final cancellation state and allow protection plugins to restore the block.
                 new BukkitRunnable() {
                     @Override
                     public void run() {
+                        if (e.isCancelled()
+                                || !e.getBlock().getWorld().isChunkLoaded(waypointCoord.getX() >> 4, waypointCoord.getZ() >> 4)
+                                || e.getBlock().getType() == Material.BEACON)
+                            return;
                         waypointManager.removeWaypointsAtCoord(waypointCoord);
                     }
                 }.runTaskLater(BeaconWaypointsReloaded.getPlugin(), 1);
             }
         }
-    }
-
-    // deletes waypoints if they are removed with fill or set block commands
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onBlockPhysics(BlockPhysicsEvent e) {
-        if (e.getBlock().getType() != Material.AIR)
-            return;
-
-        WaypointManager waypointManager = BeaconWaypointsReloaded.getWaypointManager();
-        WaypointCoord waypointCoord = new WaypointCoord(e.getBlock().getLocation());
-
-        if (!waypointManager.hasWaypointAtCoord(waypointCoord))
-            return;
-
-        waypointManager.removeWaypointsAtCoord(waypointCoord);
     }
 
     // when player opens a beacon

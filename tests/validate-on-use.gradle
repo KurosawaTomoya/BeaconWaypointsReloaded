@@ -1,0 +1,21 @@
+// Opt-in regression harness, reusing only the project's existing compile dependencies.
+// Run: gradle -I tests/validate-on-use.gradle validateOnUseTest
+// No changes to production dependencies, plugin metadata, or default build tasks.
+gradle.projectsEvaluated {
+    def project = gradle.rootProject
+    def output = project.layout.buildDirectory.dir('validate-on-use-tests')
+    def compile = project.tasks.register('compileValidateOnUseTest', JavaCompile) {
+        dependsOn project.tasks.named('classes')
+        source project.fileTree('tests/java') { include '**/*.java' }
+        classpath = project.sourceSets.main.output + project.sourceSets.main.compileClasspath
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release.set(21)
+    }
+    project.tasks.register('validateOnUseTest', JavaExec) {
+        dependsOn compile
+        classpath = project.files(output) + project.sourceSets.main.output + project.sourceSets.main.compileClasspath
+        mainClass.set('com.tomoya.waypoints.WaypointValidationTest')
+        enableAssertions = true
+    }
+}
