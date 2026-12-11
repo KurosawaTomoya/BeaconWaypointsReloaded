@@ -1,0 +1,106 @@
+name: Publish release notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing stable tag at this main commit (for example v1.1.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-release-notes
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && github.repository == 'KurosawaTomoya/BeaconWaypointsReloaded'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
+      tag: ${{ steps.gate.outputs.tag }}
+      download_url: ${{ steps.gate.outputs.download_url }}
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      DOWNLOAD_URL: ${{ vars.VERIFIED_MODRINTH_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release request against exact main snapshot
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo 'Expected a stable vMAJOR.MINOR.PATCH tag'; exit 1;
+          }
+          [[ "$DOWNLOAD_URL" =~ ^https://modrinth\.com/plugin/[a-zA-Z0-9_-]+/?$ ]] || {
+            echo 'Set VERIFIED_MODRINTH_URL to the maintainer-verified Modrinth project URL'; exit 1;
+          }
+          sha=$(git rev-parse HEAD)
+          [[ "$sha" == "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$sha" origin/main
+          [[ "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" == "$sha" ]] || {
+            echo 'Tag must already exist and point exactly to the dispatched main commit'; exit 1;
+          }
+          printf 'sha=%s\ntag=%s\ndownload_url=%s\n' "$sha" "$RELEASE_TAG" "$DOWNLOAD_URL" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/java-ci
+
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.repository == 'KurosawaTomoya/BeaconWaypointsReloaded'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+      TESTED_SHA: ${{ needs.verify.outputs.sha }}
+      DOWNLOAD_URL: ${{ needs.verify.outputs.download_url }}
+    steps:
+      # No checkout or project code in the job with write permission.
+      - name: Revalidate remote tag and publish notes only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$DOWNLOAD_URL" =~ ^https://modrinth\.com/plugin/[a-zA-Z0-9_-]+/?$ ]]
+          object=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object')
+          # Peel annotated tags, with a finite bound and no trust in a moved tag.
+          for attempt in 1 2 3 4 5; do
+            [[ "$(jq -r '.type' <<< "$object")" == tag ]] || break
+            object=$(gh api "repos/$GH_REPO/git/tags/$(jq -r '.sha' <<< "$object")" --jq '.object')
+          done
+          [[ "$(jq -r '.type' <<< "$object")" == commit ]]
+          [[ "$(jq -r '.sha' <<< "$object")" == "$TESTED_SHA" ]] || {
+            echo 'Remote tag moved since verification'; exit 1;
+          }
+          status=$(gh api "repos/$GH_REPO/compare/$TESTED_SHA...main" --jq '.status')
+          [[ "$status" == ahead || "$status" == identical ]]
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags.txt"
+          if grep -Fxq -- "$RELEASE_TAG" "$RUNNER_TEMP/release-tags.txt"; then
+            echo 'Release already exists; refusing to overwrite it'; exit 1
+          fi
+          printf '%s\n\n%s\n\n%s\n' \
+            "Download: $DOWNLOAD_URL" \
+            "Verified source commit: $TESTED_SHA" \
+            'Java 21 / Gradle 8.14.4 build, deterministic API-proxy tests and packaged version checks passed. This is not live server integration or runtime compatibility certification. No JAR is attached or published by this workflow.' \
+            > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$RELEASE_TAG" --repo "$GH_REPO" \
+            --verify-tag --target "$TESTED_SHA" --title "$RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --prerelease=false --latest=false
+          gh release view "$RELEASE_TAG" --repo "$GH_REPO" \
+            --json tagName,isDraft,isPrerelease,assets,body,url > "$RUNNER_TEMP/published-release.json"
+          jq -e --arg tag "$RELEASE_TAG" --arg sha "$TESTED_SHA" --arg url "$DOWNLOAD_URL" \
+            '.tagName == $tag and .isDraft == false and .isPrerelease == false and (.assets | length) == 0 and (.body | contains($sha)) and (.body | contains($url))' \
+            "$RUNNER_TEMP/published-release.json"

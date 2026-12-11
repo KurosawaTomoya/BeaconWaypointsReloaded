@@ -1,0 +1,27 @@
+name: Verify Java build
+description: Java 21, explicit Gradle distribution, focused tests and packaged metadata checks
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache-jdk: 'false'
+        overwrite-settings: 'false'
+    - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      with:
+        gradle-version: '8.14.4'
+        cache-disabled: 'true'
+        dependency-graph: disabled
+        build-scan-publish: 'false'
+    - name: Test CI metadata guards in isolated Java fixtures
+      shell: bash
+      run: python3 -B -m unittest discover -s tests/ci -v
+    - name: Focused regression tests, build and packaged version check
+      shell: bash
+      run: >-
+        gradle --no-daemon --console=plain --rerun-tasks
+        --no-build-cache --no-configuration-cache
+        -I tests/validate-on-use.gradle -I .github/verify-artifact.gradle
+        validateOnUseTest build verifyCiArtifact

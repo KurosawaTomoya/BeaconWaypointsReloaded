@@ -4,12 +4,32 @@ I'm not a professional developer, just a regular person coding with the help of 
 This project may not follow best practices and could contain bugs.
 > **This project is a fork of [BeaconWaypoints](https://github.com/energy-sync/BeaconWaypoints), originally created by energy-sync.**
 # Beacon Waypoints Reloaded
-### This plugin gives beacons extra functionality by letting players use beacons to fast travel between them! Install this plugin by putting the jar file into your plugins folder and starting/restarting the server.
+
+**[Download on Modrinth](https://modrinth.com/plugin/beacon-waypoints-reloaded)**
+
+### This plugin gives beacons extra functionality by letting players use beacons to fast travel between them!
+
+Download the plugin JAR from [Modrinth](https://modrinth.com/plugin/beacon-waypoints-reloaded), put it into your server's `plugins` folder, and start/restart the server.
 
 
 Supports versions i dont know but it work perfectly in 1.21.11 - 26.2
 
 This plugin uses bStats.
+
+## CI and release notes
+
+GitHub Actions runs CI on pushes to `main`, every pull request (including forks), and manual dispatch. It uses Java 21 and Gradle 8.14.4 installed by `gradle/actions/setup-gradle`; it does not rely on the currently missing wrapper JAR. CI runs the opt-in `validateOnUseTest` harness, `build`, isolated CI guard tests, and `verifyCiArtifact`, which compares Gradle's version with `plugin.yml` inside the built JAR. The default `test` task alone has no tests. See [test coverage and limits](tests/README.md): passing CI is not live server integration or runtime compatibility certification.
+
+To run the same build locally with Java 21 and Gradle 8.14.4 on PATH:
+
+    python3 -B -m unittest discover -s tests/ci -v
+    gradle --no-daemon --console=plain --rerun-tasks --no-build-cache --no-configuration-cache -I tests/validate-on-use.gradle -I .github/verify-artifact.gradle validateOnUseTest build verifyCiArtifact
+
+Publishing is separate and manual: Actions → **Publish release notes** → **Run workflow**, select `main`, and enter an existing stable tag such as `v1.1.1`. A maintainer must first create/push that tag at the exact `main` commit selected for dispatch. The workflow never creates a tag or bumps a version; the tag, Gradle version and packaged plugin version must agree. It rebuilds/tests that exact commit before a separate write-permission job rechecks the remote tag and main ancestry, rejects an existing release, and publishes a non-draft, non-prerelease notes-only release (not automatically marked Latest).
+
+The download page is [Beacon Waypoints Reloaded on Modrinth](https://modrinth.com/plugin/beacon-waypoints-reloaded). Before using the release workflow, set the repository Actions variable `VERIFIED_MODRINTH_URL` to `https://modrinth.com/plugin/beacon-waypoints-reloaded`; publishing fails closed while this variable is unset. The project link does not prove that a matching Modrinth version has been uploaded; verify that separately before dispatch. No Modrinth token is required.
+
+No workflow uploads a JAR, Actions artifact, dependency graph or Build Scan, restores/saves a build-output cache, deploys a server, or publishes to Modrinth. Gradle action caching, Gradle build/configuration caches and setup-java caching are disabled. Tool/dependency downloads still occur, and GitHub automatically provides source archives for releases. Only the isolated publish job has `contents: write`; CI and release verification use `contents: read`, with no persisted checkout credentials. Push CI does not publish a release.
 
 ## Features
 - Create public or private waypoints at beacons

@@ -1,0 +1,32 @@
+import java.util.jar.JarFile
+
+// Opt-in packaging check; does not change the project's normal build or dependencies.
+gradle.projectsEvaluated {
+    def project = gradle.rootProject
+    def jarTask = project.tasks.named('jar')
+    project.tasks.register('verifyCiArtifact') {
+        dependsOn jarTask
+        doLast {
+            def archive = jarTask.get().archiveFile.get().asFile
+            new JarFile(archive).withCloseable { jar ->
+                def entry = jar.getJarEntry('plugin.yml')
+                if (entry == null) {
+                    throw new GradleException('Packaged artifact is missing plugin.yml')
+                }
+                def metadata = jar.getInputStream(entry).getText('UTF-8')
+                // Only a single top-level scalar is accepted; fail closed if the format changes.
+                def versions = metadata.readLines().findAll { it.startsWith('version:') }
+                def expected = project.version.toString()
+                def quotedVersion = java.util.regex.Pattern.quote(expected)
+                if (versions.size() != 1 || !(versions[0] ==~ /version:\s*(?:'${quotedVersion}'|"${quotedVersion}"|${quotedVersion})\s*/)) {
+                    throw new GradleException('Packaged plugin version must equal Gradle project.version')
+                }
+                def tag = System.getenv('RELEASE_TAG')
+                if (tag && (!(tag ==~ /v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)/) || tag != "v${expected}")) {
+                    throw new GradleException('Release tag must be stable vMAJOR.MINOR.PATCH matching project.version')
+                }
+                println "Verified ${archive.name}: build/plugin version ${expected}"
+            }
+        }
+    }
+}
